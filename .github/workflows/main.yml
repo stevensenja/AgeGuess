@@ -1,0 +1,69 @@
+name: Build AgeGuess APK
+
+on:
+  push:
+    paths:
+      - 'AgeGuess.zip'
+      - '.github/workflows/build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Unzip project
+        run: |
+          rm -rf build_src && mkdir build_src
+          unzip -q AgeGuess.zip -d build_src
+          PROJ=$(dirname "$(find build_src -name settings.gradle.kts | head -n 1)")
+          echo "PROJ=$PROJ" >> "$GITHUB_ENV"
+          echo "Project folder: $PROJ"
+
+      - name: Create permanent signing key (first run only)
+        run: |
+          if [ ! -f signing/release.keystore ]; then
+            mkdir -p signing
+            keytool -genkeypair -v -keystore signing/release.keystore -alias ageguess \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass agepass123 -keypass agepass123 \
+              -dname "CN=Steven Senjaya, O=AgeGuess, C=ID"
+            git config user.name "github-actions"
+            git config user.email "github-actions@users.noreply.github.com"
+            git add signing/release.keystore
+            git commit -m "Add permanent signing key [skip ci]"
+            git push
+          else
+            echo "Signing key already exists - reusing it"
+          fi
+
+      - name: Build signed APK
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/signing/release.keystore
+          KEYSTORE_PASSWORD: agepass123
+          KEY_ALIAS: ageguess
+          KEY_PASSWORD: agepass123
+        run: |
+          cd "$PROJ"
+          gradle assembleRelease --no-daemon --stacktrace
+          mkdir -p "$GITHUB_WORKSPACE/apk"
+          cp app/build/outputs/apk/release/*.apk "$GITHUB_WORKSPACE/apk/AgeGuess.apk"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: AgeGuess-apk
+          path: apk/AgeGuess.apk
